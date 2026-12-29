@@ -1,0 +1,43 @@
+appId: cn.tcm.intelligentmedicine.questionbank
+productName: 学院题库与组卷系统
+copyright: Copyright © 2026 智能医学学院
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - package.json
+  - node_modules/**/*
+asar: true
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 学院题库与组卷系统
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  artifactName: "学院题库与组卷系统-安装程序-${version}.exe"
+portable:
+  artifactName: "学院题库与组卷系统-绿色便携版-${version}.exe"
+mac:
+  icon: build/icon.icns
+  category: public.app-category.education
+  target:
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  artifactName: "学院题库与组卷系统-Mac-${arch}-${version}.${ext}"

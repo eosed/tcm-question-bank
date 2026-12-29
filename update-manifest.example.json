@@ -1,0 +1,13 @@
+{
+  "version": "1.2.1",
+  "releaseName": "v1.2.1 问题修复更新",
+  "releaseDate": "2026-12-31",
+  "releaseNotes": "- 修复界面显示与筛选交互问题\n- 优化 AB 卷预览与教师权限勾选体验",
+  "releasePageUrl": "https://github.com/eosed/tcm-question-bank/releases/tag/v1.2.1",
+  "downloads": {
+    "win-installer": "https://github.com/eosed/tcm-question-bank/releases/download/v1.2.1/学院题库与组卷系统-安装程序-1.2.1.exe",
+    "win-portable": "https://github.com/eosed/tcm-question-bank/releases/download/v1.2.1/学院题库与组卷系统-绿色便携版-1.2.1.exe",
+    "mac-arm64": "https://github.com/eosed/tcm-question-bank/releases/download/v1.2.1/学院题库与组卷系统-Mac苹果芯片M系列便携版-1.2.1.zip",
+    "mac-x64": "https://github.com/eosed/tcm-question-bank/releases/download/v1.2.1/学院题库与组卷系统-MacIntel芯片便携版-1.2.1.zip"
+  }
+}
