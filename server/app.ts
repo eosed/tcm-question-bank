@@ -10,17 +10,48 @@ import { createTeacherRoutes } from './routes/teacherRoutes.js';
 import { createAssetRoutes } from './routes/assetRoutes.js';
 import { createQuestionRoutes } from './routes/questionRoutes.js';
 import { createPaperRoutes } from './routes/paperRoutes.js';
-import { createSystemRoutes } from './routes/systemRoutes.js';
+import { createSystemRoutes, getLanAccessEnabled } from './routes/systemRoutes.js';
 
 export interface CreateAppOptions {
   staticDir?: string;
   getActivePort?: () => number;
+  onLanAccessChanged?: (enabled: boolean) => Promise<void> | void;
+  getClientIp?: (req: Request) => string;
+}
+
+export function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return true;
+  const clean = addr.trim().toLowerCase();
+  return (
+    clean === '127.0.0.1' ||
+    clean === '::1' ||
+    clean === '::ffff:127.0.0.1' ||
+    clean === 'localhost'
+  );
 }
 
 export function createApp(ctx: AppDatabaseContext, options?: CreateAppOptions): Express {
   const app = express();
   app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '10mb' }));
+
+  app.use((req, res, next) => {
+    if (!getLanAccessEnabled(ctx)) {
+      const clientIp = options?.getClientIp
+        ? options.getClientIp(req)
+        : req.socket?.remoteAddress;
+      if (!isLoopbackAddress(clientIp)) {
+        sendError(
+          res,
+          503,
+          'LAN_ACCESS_CLOSED',
+          '管理员已关闭局域网外部连接，当前仅允许主机管理员操作'
+        );
+        return;
+      }
+    }
+    next();
+  });
 
   const getPort = options?.getActivePort ?? (() => 18080);
 
@@ -30,7 +61,7 @@ export function createApp(ctx: AppDatabaseContext, options?: CreateAppOptions): 
   app.use('/api/assets', createAssetRoutes(ctx));
   app.use('/api/questions', createQuestionRoutes(ctx));
   app.use('/api/papers', createPaperRoutes(ctx));
-  app.use('/api/system', createSystemRoutes(ctx, getPort));
+  app.use('/api/system', createSystemRoutes(ctx, getPort, options?.onLanAccessChanged));
 
   if (options?.staticDir && fs.existsSync(options.staticDir)) {
     app.use(express.static(options.staticDir));

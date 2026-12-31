@@ -416,6 +416,11 @@ export function QuestionBankPage({
                           {DIFFICULTY_LABELS[q.difficulty]}
                         </span>
                         <span className="text-[#6e6e73]">{chText}</span>
+                        {q.sourceNote && (
+                          <span className="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#424245]">
+                            出处：{q.sourceNote}
+                          </span>
+                        )}
                         <span className="text-[#86868b]">· 出题人：{q.createdByName}</span>
                         {q.isUsedWithin3Years && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#b25e09]/10 text-[#b25e09]">

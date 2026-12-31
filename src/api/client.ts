@@ -1,6 +1,7 @@
 import type {
   AppSettingsDTO,
   BucketAvailability,
+  DuplicateCheckResult,
   ExcelImportResult,
   MajorCoverageSummary,
   MajorDTO,
@@ -13,6 +14,13 @@ import type {
   TeacherSummaryDTO,
   UserDTO,
 } from '@shared/types';
+
+type AuthRevokedHandler = (message: string, code: string) => void;
+let authRevokedHandler: AuthRevokedHandler | null = null;
+
+export function setAuthRevokedHandler(handler: AuthRevokedHandler | null): void {
+  authRevokedHandler = handler;
+}
 
 const STORAGE_TOKEN_KEY = 'qb_auth_token';
 const STORAGE_SERVER_KEY = 'qb_server_url';
@@ -99,12 +107,18 @@ async function requestJson<T>(
 
   if (!res.ok) {
     const errObj = data?.error;
-    throw new ApiError(
-      res.status,
-      errObj?.code ?? `HTTP_${res.status}`,
-      errObj?.message ?? `请求失败 (${res.status})`,
-      errObj?.details
-    );
+    const errCode = errObj?.code ?? `HTTP_${res.status}`;
+    const errMsg = errObj?.message ?? `请求失败 (${res.status})`;
+    if (
+      !options?.skipAuth &&
+      authRevokedHandler &&
+      (res.status === 401 ||
+        errCode === 'ACCOUNT_DISABLED' ||
+        errCode === 'LAN_ACCESS_CLOSED')
+    ) {
+      authRevokedHandler(errMsg, errCode);
+    }
+    throw new ApiError(res.status, errCode, errMsg, errObj?.details);
   }
 
   return data as T;
@@ -221,8 +235,28 @@ export const api = {
       body: JSON.stringify({ newPassword }),
     }),
 
+  kickAllTeachers: () =>
+    requestJson<{ ok: boolean; affectedCount: number }>('/api/teachers/kick-all', {
+      method: 'POST',
+    }),
+
+  kickTeacher: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/teachers/${id}/kick`, {
+      method: 'POST',
+    }),
+
   deleteTeacher: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/teachers/${id}`, { method: 'DELETE' }),
+
+  checkDuplicateQuestion: (payload: {
+    chapterId: number;
+    stem: string;
+    excludeQuestionId?: number;
+  }) =>
+    requestJson<DuplicateCheckResult>('/api/questions/check-duplicate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   listQuestions: (params: Record<string, string | number | undefined>) => {
     const qs = new URLSearchParams();
@@ -327,6 +361,14 @@ export const api = {
   },
 
   getSystemInfo: () => requestJson<SystemInfoDTO>('/api/system/info'),
+  setLanAccess: (enabled: boolean, kickTeachers = true) =>
+    requestJson<{ ok: boolean; lanAccessEnabled: boolean; kickedCount: number }>(
+      '/api/system/lan-access',
+      {
+        method: 'POST',
+        body: JSON.stringify({ enabled, kickTeachers }),
+      }
+    ),
   getSettings: () => requestJson<{ settings: AppSettingsDTO }>('/api/system/settings'),
   updateSettings: (settings: AppSettingsDTO) =>
     requestJson<{ settings: AppSettingsDTO }>('/api/system/settings', {

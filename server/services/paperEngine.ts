@@ -99,6 +99,7 @@ interface CandidateRow {
   options_json: string | null;
   answer: string;
   analysis: string;
+  source_note: string;
 }
 
 function shuffleInPlace<T>(arr: T[], rng: () => number): T[] {
@@ -142,6 +143,7 @@ function buildSnapshotFromCandidate(row: CandidateRow): PaperQuestionSnapshot {
     options,
     answer: row.answer,
     analysis: row.analysis,
+    sourceNote: row.source_note ?? '',
   };
 }
 
@@ -303,7 +305,7 @@ function loadCandidates(
         q.id, q.major_id, q.chapter_id,
         c.code AS chapter_code, c.title AS chapter_title, c.parent_id,
         pc.code AS parent_code, pc.title AS parent_title,
-        q.type, q.difficulty, q.stem, q.options_json, q.answer, q.analysis
+        q.type, q.difficulty, q.stem, q.options_json, q.answer, q.analysis, q.source_note
        FROM questions q
        JOIN chapters c ON c.id = q.chapter_id
        LEFT JOIN chapters pc ON pc.id = c.parent_id
@@ -789,7 +791,7 @@ export function finalizePaperBatch(
         q.id, q.major_id, q.chapter_id,
         c.code AS chapter_code, c.title AS chapter_title, c.parent_id,
         pc.code AS parent_code, pc.title AS parent_title,
-        q.type, q.difficulty, q.stem, q.options_json, q.answer, q.analysis
+        q.type, q.difficulty, q.stem, q.options_json, q.answer, q.analysis, q.source_note
        FROM questions q
        JOIN chapters c ON c.id = q.chapter_id
        LEFT JOIN chapters pc ON pc.id = c.parent_id

@@ -213,6 +213,38 @@ export function createTeacherRoutes(ctx: AppDatabaseContext): Router {
     }
   });
 
+  router.post('/kick-all', (_req, res) => {
+    const now = new Date().toISOString();
+    const info = ctx.db
+      .prepare(
+        `UPDATE users
+         SET token_version = token_version + 1, updated_at = ?
+         WHERE role = 'teacher'`
+      )
+      .run(now);
+    res.json({ ok: true, affectedCount: Number(info.changes ?? 0) });
+  });
+
+  router.post('/:id/kick', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      sendError(res, 400, 'VALIDATION_ERROR', '参数有误');
+      return;
+    }
+    const existing = ctx.db
+      .prepare(`SELECT id FROM users WHERE id = ? AND role = 'teacher'`)
+      .get(id);
+    if (!existing) {
+      sendError(res, 404, 'TEACHER_NOT_FOUND', '教师账号不存在');
+      return;
+    }
+    const now = new Date().toISOString();
+    ctx.db
+      .prepare('UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?')
+      .run(now, id);
+    res.json({ ok: true });
+  });
+
   router.post('/:id/reset-password', (req, res) => {
     const id = Number(req.params.id);
     const parsed = resetPasswordSchema.safeParse(req.body);

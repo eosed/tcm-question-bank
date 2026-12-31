@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Sigma, ChevronDown, ChevronRight } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ImagePlus, Sigma, ChevronDown, ChevronRight } from 'lucide-react';
 import type {
   ChoiceOptions,
   Difficulty,
+  DuplicateCheckResult,
   MajorWithChapters,
   QuestionDTO,
   QuestionInput,
@@ -96,11 +97,48 @@ export function QuestionEditor({
     initialQuestion && initialQuestion.type !== 'choice' ? initialQuestion.answer : ''
   );
   const [analysis, setAnalysis] = useState(initialQuestion?.analysis ?? '');
+  const [sourceNote, setSourceNote] = useState(initialQuestion?.sourceNote ?? '');
   const [showAnalysis, setShowAnalysis] = useState(Boolean(initialQuestion?.analysis?.trim()));
   const [keepAdding, setKeepAdding] = useState(true);
   const [formResetKey, setFormResetKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingField, setUploadingField] = useState<'stem' | 'answer' | null>(null);
+  const [dupResult, setDupResult] = useState<DuplicateCheckResult | null>(null);
+  const [checkingDup, setCheckingDup] = useState(false);
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
+
+  useEffect(() => {
+    setConfirmDuplicate(false);
+    const trimmed = stem.trim();
+    if (!chapterId || trimmed.length < 4) {
+      setDupResult(null);
+      setCheckingDup(false);
+      return;
+    }
+    let canceled = false;
+    const timer = window.setTimeout(() => {
+      setCheckingDup(true);
+      api
+        .checkDuplicateQuestion({
+          chapterId,
+          stem: trimmed,
+          excludeQuestionId: initialQuestion?.id,
+        })
+        .then((res) => {
+          if (!canceled) setDupResult(res);
+        })
+        .catch(() => {
+          if (!canceled) setDupResult(null);
+        })
+        .finally(() => {
+          if (!canceled) setCheckingDup(false);
+        });
+    }, 450);
+    return () => {
+      canceled = true;
+      window.clearTimeout(timer);
+    };
+  }, [chapterId, stem, initialQuestion?.id]);
 
   const stemRef = useRef<HTMLTextAreaElement>(null);
   const answerRef = useRef<HTMLTextAreaElement>(null);
@@ -165,6 +203,23 @@ export function QuestionEditor({
       showToast('请先选择所属章节', 'error');
       return;
     }
+    let latestDup = dupResult;
+    if (!confirmDuplicate && stem.trim().length >= 4) {
+      try {
+        latestDup = await api.checkDuplicateQuestion({
+          chapterId,
+          stem: stem.trim(),
+          excludeQuestionId: initialQuestion?.id,
+        });
+        setDupResult(latestDup);
+      } catch {
+      }
+      if (latestDup && latestDup.exactCount > 0) {
+        showToast('检测到题库中已存在完全重复的题目，请核对后再确认是否继续提交', 'error');
+        return;
+      }
+    }
+
     const payload: QuestionInput = {
       chapterId,
       type,
@@ -173,6 +228,7 @@ export function QuestionEditor({
       options: type === 'choice' ? choiceOpts : null,
       answer: type === 'choice' ? choiceAnswer : textAnswer,
       analysis,
+      sourceNote,
     };
 
     setSubmitting(true);
@@ -241,6 +297,22 @@ export function QuestionEditor({
               </optgroup>
             ))}
           </select>
+        </div>
+
+        <div>
+          <label htmlFor="qe-source-note" className="block text-[13px] font-medium text-[#1d1d1f] mb-1.5">
+            教材页码 / 出处备注（选填）
+          </label>
+          <input
+            id="qe-source-note"
+            name="sourceNote"
+            type="text"
+            maxLength={200}
+            value={sourceNote}
+            onChange={(e) => setSourceNote(e.target.value)}
+            placeholder="例如：教材第 28 页、第 35 页图 2-3 等"
+            className="hig-input"
+          />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -330,6 +402,61 @@ export function QuestionEditor({
             <RichContent content={stem} placeholder="输入题干后，公式与插图效果将实时显示在此处" />
           </div>
         </div>
+
+        {checkingDup && (
+          <div className="text-[12px] text-[#86868b]">正在实时检测题库中是否有重复或相似题目...</div>
+        )}
+
+        {!checkingDup && dupResult && dupResult.hasDuplicate && (
+          <div
+            className={`rounded-xl border px-4 py-3 space-y-2 text-[12.5px] ${
+              dupResult.exactCount > 0
+                ? 'bg-[#d70015]/[0.06] border-[#d70015]/25 text-[#a80010]'
+                : 'bg-[#b25e09]/[0.07] border-[#b25e09]/25 text-[#8a4706]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                {dupResult.exactCount > 0
+                  ? `检测到题库中已存在 ${dupResult.exactCount} 道完全重复题目${dupResult.similarCount > 0 ? `、${dupResult.similarCount} 道高度相似题目` : ''}`
+                  : `检测到题库中存在 ${dupResult.similarCount} 道高度相似题目，请注意查重`}
+              </span>
+            </div>
+            <div className="space-y-1.5 pl-5">
+              {dupResult.matches.map((m) => (
+                <div key={m.id} className="text-[12px] leading-relaxed">
+                  <span className="inline-block px-1.5 py-0.5 rounded bg-white/80 font-mono font-semibold mr-1.5">
+                    相似度 {m.similarity}%
+                  </span>
+                  <span className="mr-1.5">
+                    [{m.sameChapter ? '同章节' : '同专业'} · {m.chapterLabel}]
+                  </span>
+                  {m.sourceNote && <span className="mr-1.5 text-[#6e6e73]">（{m.sourceNote}）</span>}
+                  <span>{m.stemPreview}</span>
+                </div>
+              ))}
+            </div>
+            {dupResult.exactCount > 0 && (
+              <label className="inline-flex items-center gap-2 pt-1 pl-5 text-[12.5px] font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={confirmDuplicate}
+                  onChange={(e) => setConfirmDuplicate(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#0071e3]"
+                />
+                我已核对并确认仍要继续提交此题
+              </label>
+            )}
+          </div>
+        )}
+
+        {!checkingDup && dupResult && !dupResult.hasDuplicate && stem.trim().length >= 6 && (
+          <div className="inline-flex items-center gap-1.5 text-[12px] text-[#1b8a4b]">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            实时查重通过：同专业题库中暂未检测到重复或高度相似题目
+          </div>
+        )}
       </div>
 
       <div className="hig-card p-5 space-y-4">

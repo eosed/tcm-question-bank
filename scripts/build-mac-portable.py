@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 ELECTRON_VERSION = "36.9.5"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_NAME = "学院题库与组卷系统"
 BUNDLE_ID = "cn.tcm.intelligentmedicine.questionbank"
 
@@ -127,4 +127,3 @@ def build_mac_portable(arch: str, label: str) -> Path:
 
 if __name__ == "__main__":
     build_mac_portable("arm64", "苹果芯片M系列")
-    build_mac_portable("x64", "Intel芯片")

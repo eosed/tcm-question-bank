@@ -9,7 +9,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type { MajorWithChapters, SystemInfoDTO, UpdateCheckResult, UserDTO } from '@shared/types';
-import { api, getStoredToken, setStoredToken } from '@/api/client';
+import { api, getStoredToken, setAuthRevokedHandler, setStoredToken } from '@/api/client';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { ToastProvider, useToast } from '@/components/Toast';
 import { UpdateDialog } from '@/components/UpdateDialog';
@@ -37,6 +37,31 @@ function WorkspaceApp() {
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [togglingLan, setTogglingLan] = useState(false);
+
+  const handleLogout = useCallback(() => {
+    setStoredToken('');
+    setUser(null);
+    setMajors([]);
+  }, []);
+
+  useEffect(() => {
+    setAuthRevokedHandler((message) => {
+      setStoredToken('');
+      setUser(null);
+      setMajors([]);
+      showToast(message || '登录已失效，请重新登录', 'error');
+    });
+    return () => setAuthRevokedHandler(null);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'teacher') return;
+    const interval = window.setInterval(() => {
+      api.me().catch(() => {});
+    }, 15_000);
+    return () => window.clearInterval(interval);
+  }, [user]);
 
   const runUpdateCheck = useCallback(async (silent = false) => {
     if (!window.electronAPI?.checkForUpdates) return;
@@ -107,10 +132,36 @@ function WorkspaceApp() {
     }
   };
 
-  const handleLogout = () => {
-    setStoredToken('');
-    setUser(null);
-    setMajors([]);
+  const handleKickAllTeachers = async () => {
+    try {
+      const res = await api.kickAllTeachers();
+      showToast(`已将所有教师强制踢下线（共 ${res.affectedCount} 个教师账号）`, 'success');
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleToggleLanAccess = async (nextEnabled: boolean) => {
+    setTogglingLan(true);
+    try {
+      const res = await api.setLanAccess(nextEnabled, !nextEnabled);
+      setSystemInfo((prev) => (prev ? { ...prev, lanAccessEnabled: res.lanAccessEnabled } : prev));
+      if (!nextEnabled) {
+        showToast(
+          `已关闭局域网外部连接并断开全部教师会话（共 ${res.kickedCount} 个教师账号）`,
+          'info'
+        );
+      } else {
+        showToast('已重新开启局域网连接，教师端现可正常接入', 'success');
+      }
+      window.setTimeout(() => {
+        void loadWorkspaceData().catch(() => {});
+      }, 300);
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+    } finally {
+      setTogglingLan(false);
+    }
   };
 
   const handleBackup = async () => {
@@ -180,6 +231,11 @@ function WorkspaceApp() {
       systemInfo={systemInfo}
       onOpenSettings={user.role === 'admin' ? () => setShowSettings(true) : undefined}
       onDownloadBackup={user.role === 'admin' ? () => void handleBackup() : undefined}
+      onKickAllTeachers={user.role === 'admin' ? () => void handleKickAllTeachers() : undefined}
+      onToggleLanAccess={
+        user.role === 'admin' ? (nextEnabled) => void handleToggleLanAccess(nextEnabled) : undefined
+      }
+      togglingLan={togglingLan}
       onOpenChangePassword={() => setShowChangePwd(true)}
       onCheckUpdate={window.electronAPI ? () => void runUpdateCheck(false) : undefined}
       hasUpdate={Boolean(updateResult?.hasUpdate)}

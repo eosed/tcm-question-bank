@@ -9,6 +9,7 @@ export interface HostStatus {
   port: number;
   localUrl: string;
   lanUrls: string[];
+  lanAccessEnabled: boolean;
   dataDir: string;
   error?: string;
 }
@@ -41,6 +42,7 @@ export interface ElectronAPI {
   isDesktop: boolean;
   getHostStatus: () => Promise<HostStatus>;
   restartHost: (port: number) => Promise<HostStatus>;
+  setLanAccess: (enabled: boolean) => Promise<HostStatus>;
   openDataDir: () => Promise<void>;
   openFolder: (folderPath: string) => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;

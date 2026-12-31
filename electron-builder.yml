@@ -39,5 +39,4 @@ mac:
     - target: zip
       arch:
         - arm64
-        - x64
-  artifactName: "学院题库与组卷系统-Mac-${arch}-${version}.${ext}"
+  artifactName: "学院题库与组卷系统-Mac苹果芯片M系列便携版-${version}.${ext}"

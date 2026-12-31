@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS questions (
   options_json TEXT,
   answer TEXT NOT NULL,
   analysis TEXT NOT NULL DEFAULT '',
+  source_note TEXT NOT NULL DEFAULT '',
   created_by INTEGER NOT NULL REFERENCES users(id),
   is_deleted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -144,6 +145,11 @@ export function initDatabase(dataDir: string): AppDatabaseContext {
     db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;');
   }
 
+  const questionCols = db.prepare('PRAGMA table_info(questions)').all() as unknown as Array<{ name: string }>;
+  if (!questionCols.some((c) => c.name === 'source_note')) {
+    db.exec("ALTER TABLE questions ADD COLUMN source_note TEXT NOT NULL DEFAULT '';");
+  }
+
   const getSetting = db.prepare('SELECT value FROM app_settings WHERE key = ?');
   const upsertSetting = db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)');
 
@@ -152,6 +158,7 @@ export function initDatabase(dataDir: string): AppDatabaseContext {
     `UPDATE app_settings SET value = '智能医学学院' WHERE key = 'institution_name' AND value = '中医药信息与人工智能学院'`
   ).run();
   upsertSetting.run('lan_port', '18080');
+  upsertSetting.run('lan_access_enabled', '1');
   upsertSetting.run('answer_space_lines', '8');
   upsertSetting.run('jwt_secret', crypto.randomBytes(32).toString('hex'));
 

@@ -10,6 +10,7 @@ export interface HostStatus {
   port: number;
   localUrl: string;
   lanUrls: string[];
+  lanAccessEnabled: boolean;
   dataDir: string;
   error?: string;
 }
@@ -42,6 +43,8 @@ const api = {
   isDesktop: true,
   getHostStatus: (): Promise<HostStatus> => ipcRenderer.invoke('host:getStatus'),
   restartHost: (port: number): Promise<HostStatus> => ipcRenderer.invoke('host:restart', port),
+  setLanAccess: (enabled: boolean): Promise<HostStatus> =>
+    ipcRenderer.invoke('host:setLanAccess', enabled),
   openDataDir: (): Promise<void> => ipcRenderer.invoke('shell:openDataDir'),
   openFolder: (folderPath: string): Promise<void> => ipcRenderer.invoke('shell:openFolder', folderPath),
   openExternalUrl: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),

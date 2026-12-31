@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   KeyRound,
+  LogOut,
   Save,
   UserPlus,
   UserX,
@@ -139,6 +140,24 @@ export function TeacherManagePage({ majors }: TeacherManagePageProps) {
     }
   };
 
+  const handleKickOne = async (teacher: TeacherSummaryDTO) => {
+    try {
+      await api.kickTeacher(teacher.id);
+      showToast(`已将「${teacher.displayName}」强制踢下线`, 'success');
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
+  const handleKickAll = async () => {
+    try {
+      const res = await api.kickAllTeachers();
+      showToast(`已强制所有教师下线（共使 ${res.affectedCount} 个教师账号会话失效）`, 'success');
+    } catch (err) {
+      showToast((err as Error).message, 'error');
+    }
+  };
+
   const toggleMajorAll = (select: boolean) => {
     if (!currentMajor) return;
     const next = new Set(checkedIds);
@@ -164,14 +183,24 @@ export function TeacherManagePage({ majors }: TeacherManagePageProps) {
             出题教师登录后仅能看到被勾选授权的章节，且仅能管理自己上传的题目
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="hig-btn-primary"
-        >
-          <UserPlus className="w-4 h-4" />
-          新建教师账号
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleKickAll()}
+            className="hig-btn-secondary text-[#b25e09]"
+          >
+            <LogOut className="w-4 h-4" />
+            全部教师踢下线
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="hig-btn-primary"
+          >
+            <UserPlus className="w-4 h-4" />
+            新建教师账号
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -239,6 +268,14 @@ export function TeacherManagePage({ majors }: TeacherManagePageProps) {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleKickOne(selectedTeacher)}
+                    className="hig-btn-secondary min-h-[32px] px-3 text-[12.5px] text-[#b25e09]"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    踢下线
+                  </button>
                   <button
                     type="button"
                     onClick={() => setResetTarget(selectedTeacher)}

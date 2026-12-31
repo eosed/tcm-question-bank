@@ -83,6 +83,7 @@ export interface QuestionDTO {
   options: ChoiceOptions | null;
   answer: string;
   analysis: string;
+  sourceNote: string;
   createdBy: number;
   createdByName?: string;
   isLocked: boolean;
@@ -101,6 +102,25 @@ export interface QuestionInput {
   options?: ChoiceOptions | null;
   answer: string;
   analysis?: string;
+  sourceNote?: string;
+}
+
+export interface DuplicateMatchDTO {
+  id: number;
+  similarity: number;
+  matchType: 'exact' | 'similar';
+  sameChapter: boolean;
+  isOwn: boolean;
+  chapterLabel: string;
+  stemPreview: string;
+  sourceNote: string;
+}
+
+export interface DuplicateCheckResult {
+  hasDuplicate: boolean;
+  exactCount: number;
+  similarCount: number;
+  matches: DuplicateMatchDTO[];
 }
 
 export interface ChapterCoverageNode {
@@ -151,6 +171,7 @@ export interface ExcelPreviewRow {
   options: ChoiceOptions | null;
   answer: string;
   analysis: string;
+  sourceNote: string;
   valid: boolean;
   isDuplicate: boolean;
   warnings: string[];
@@ -225,6 +246,7 @@ export interface PaperQuestionSnapshot {
   options: ChoiceOptions | null;
   answer: string;
   analysis: string;
+  sourceNote?: string;
 }
 
 export interface PaperQuestionItemDTO {
@@ -279,6 +301,7 @@ export interface SystemInfoDTO {
   port: number;
   institutionName: string;
   version: string;
+  lanAccessEnabled: boolean;
 }
 
 export type UpdateSourceMode = 'github' | 'custom';

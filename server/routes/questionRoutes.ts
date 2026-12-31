@@ -3,6 +3,7 @@ import multer from 'multer';
 import type { AppDatabaseContext } from '../db/database.js';
 import { createAuthMiddleware, sendError, type AuthRequest } from '../auth/middleware.js';
 import {
+  checkDuplicateQuestionsForUser,
   createQuestionForUser,
   deleteQuestionForUser,
   getQuestionByIdForUser,
@@ -97,6 +98,20 @@ export function createQuestionRoutes(ctx: AppDatabaseContext): Router {
       }
     }
   );
+
+  router.post('/check-duplicate', requireAuth(), (req: AuthRequest, res) => {
+    const chapterId = Number(req.body?.chapterId);
+    const stem = typeof req.body?.stem === 'string' ? req.body.stem : '';
+    const excludeQuestionId =
+      req.body?.excludeQuestionId !== undefined ? Number(req.body.excludeQuestionId) : undefined;
+    const result = checkDuplicateQuestionsForUser(ctx, req.user!, {
+      chapterId,
+      stem,
+      excludeQuestionId:
+        excludeQuestionId && Number.isInteger(excludeQuestionId) ? excludeQuestionId : undefined,
+    });
+    res.json(result);
+  });
 
   router.get('/', requireAuth(), (req: AuthRequest, res) => {
     const majorId = req.query.majorId ? Number(req.query.majorId) : undefined;

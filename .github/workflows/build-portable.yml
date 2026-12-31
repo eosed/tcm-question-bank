@@ -1,0 +1,116 @@
+name: Build Portable Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, build and test
+        run: |
+          npx tsc --noEmit
+          npm run build
+          npm test
+
+      - name: Build Windows Portable (.exe)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win portable --x64
+
+      - name: Generate User Guide (.docx)
+        run: node scripts/generate-guide-docx.mjs
+
+      - name: Upload Windows Portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-portable
+          path: |
+            release/*绿色便携版*.exe
+            release/使用说明.docx
+
+  build-mac-arm64-portable:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web and server
+        run: npm run build
+
+      - name: Build Apple Silicon macOS app bundle
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --mac dir --arm64
+
+      - name: Package Mac Apple Silicon Portable ZIP
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          STAGE="release/mac-arm64-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R "release/mac-arm64/学院题库与组卷系统.app" "$STAGE/"
+          cat << 'EOF' > "$STAGE/首次打开请点我.command"
+          #!/bin/bash
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          APP="$DIR/学院题库与组卷系统.app"
+          echo "正在为「学院题库与组卷系统」解除下载隔离并完成本机签名..."
+          xattr -cr "$APP" 2>/dev/null || true
+          codesign --force --deep --sign - "$APP" 2>/dev/null || true
+          echo "启动中..."
+          open "$APP"
+          EOF
+          chmod +x "$STAGE/首次打开请点我.command"
+          (cd "$STAGE" && zip -ry "../学院题库与组卷系统-Mac苹果芯片M系列便携版-${VERSION}.zip" "学院题库与组卷系统.app" "首次打开请点我.command")
+
+      - name: Upload Mac Apple Silicon Portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-arm64-portable
+          path: release/*Mac苹果芯片M系列便携版*.zip
+
+  publish-release:
+    needs: [build-win-portable, build-mac-arm64-portable]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all portable artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-release/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" dist-release/* --repo "${{ github.repository }}" --title "$TAG 版本" --generate-notes
+          fi

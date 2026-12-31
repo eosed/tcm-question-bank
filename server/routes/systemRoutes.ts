@@ -61,9 +61,25 @@ export function getAppSettings(ctx: AppDatabaseContext): AppSettingsDTO {
   };
 }
 
+export function getLanAccessEnabled(ctx: AppDatabaseContext): boolean {
+  const row = ctx.db
+    .prepare("SELECT value FROM app_settings WHERE key = 'lan_access_enabled'")
+    .get() as { value: string } | undefined;
+  return row?.value !== '0';
+}
+
+export function setLanAccessEnabledInDb(ctx: AppDatabaseContext, enabled: boolean): void {
+  ctx.db
+    .prepare(
+      "INSERT INTO app_settings (key, value) VALUES ('lan_access_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    )
+    .run(enabled ? '1' : '0');
+}
+
 export function createSystemRoutes(
   ctx: AppDatabaseContext,
-  getActivePort: () => number
+  getActivePort: () => number,
+  onLanAccessChanged?: (enabled: boolean) => Promise<void> | void
 ): Router {
   const router = Router();
   const { requireAuth, requireAdmin } = createAuthMiddleware(ctx);
@@ -75,9 +91,38 @@ export function createSystemRoutes(
       lanUrls: getLanUrls(port),
       port,
       institutionName: settings.institutionName,
-      version: '1.2.0',
+      version: '1.3.0',
+      lanAccessEnabled: getLanAccessEnabled(ctx),
     };
     res.json(info);
+  });
+
+  router.post('/lan-access', requireAuth(), requireAdmin, async (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    const kickTeachers = req.body?.kickTeachers !== false;
+
+    setLanAccessEnabledInDb(ctx, enabled);
+
+    let kickedCount = 0;
+    if (!enabled && kickTeachers) {
+      const now = new Date().toISOString();
+      const info = ctx.db
+        .prepare(
+          `UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE role = 'teacher'`
+        )
+        .run(now);
+      kickedCount = Number(info.changes ?? 0);
+    }
+
+    if (onLanAccessChanged) {
+      await onLanAccessChanged(enabled);
+    }
+
+    res.json({
+      ok: true,
+      lanAccessEnabled: enabled,
+      kickedCount,
+    });
   });
 
   router.get('/settings', requireAuth(), requireAdmin, (_req, res) => {

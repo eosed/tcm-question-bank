@@ -1,12 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
+import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initDatabase, type AppDatabaseContext } from '../server/db/database.js';
-import { createApp } from '../server/app.js';
-import { getAppSettings, getLanUrls } from '../server/routes/systemRoutes.js';
+import { createApp, isLoopbackAddress } from '../server/app.js';
+import {
+  getAppSettings,
+  getLanAccessEnabled,
+  getLanUrls,
+  setLanAccessEnabledInDb,
+} from '../server/routes/systemRoutes.js';
 import {
   applyBackupZipToClosedDataDir,
   createBackupZipFile,
@@ -27,7 +33,9 @@ const __dirname = path.dirname(__filename);
 let mainWindow: BrowserWindow | null = null;
 let dbCtx: AppDatabaseContext | null = null;
 let httpServer: http.Server | null = null;
+const activeSockets = new Set<net.Socket>();
 let activePort = 18080;
+let lanAccessEnabled = true;
 let hostRunning = false;
 let hostError: string | undefined;
 let dataDir = '';
@@ -69,8 +77,26 @@ function getDistWebDir(): string {
   return path.resolve(__dirname, '..', '..', 'dist');
 }
 
+function destroyNonLoopbackSockets(): void {
+  for (const socket of activeSockets) {
+    if (!isLoopbackAddress(socket.remoteAddress)) {
+      try {
+        socket.destroy();
+      } catch {
+      }
+    }
+  }
+}
+
 async function stopEmbeddedServerAndDb(): Promise<void> {
   if (httpServer) {
+    for (const socket of activeSockets) {
+      try {
+        socket.destroy();
+      } catch {
+      }
+    }
+    activeSockets.clear();
     await new Promise<void>((resolve) => {
       httpServer!.close(() => resolve());
     });
@@ -86,11 +112,18 @@ async function stopEmbeddedServerAndDb(): Promise<void> {
   }
 }
 
-async function startEmbeddedServer(port: number): Promise<void> {
+async function startEmbeddedServer(port: number, allowLan?: boolean): Promise<void> {
   if (!dbCtx) {
     dbCtx = initDatabase(dataDir);
   }
   if (httpServer) {
+    for (const socket of activeSockets) {
+      try {
+        socket.destroy();
+      } catch {
+      }
+    }
+    activeSockets.clear();
     await new Promise<void>((resolve) => {
       httpServer!.close(() => resolve());
     });
@@ -99,14 +132,31 @@ async function startEmbeddedServer(port: number): Promise<void> {
   }
 
   activePort = port;
+  lanAccessEnabled = allowLan !== undefined ? allowLan : getLanAccessEnabled(dbCtx);
   hostError = undefined;
   const expressApp = createApp(dbCtx, {
     staticDir: getDistWebDir(),
     getActivePort: () => activePort,
+    onLanAccessChanged: (enabled) => {
+      lanAccessEnabled = enabled;
+      if (!enabled) {
+        destroyNonLoopbackSockets();
+      }
+      setTimeout(() => {
+        void startEmbeddedServer(activePort, enabled);
+      }, 100);
+    },
   });
 
+  const bindHost = lanAccessEnabled ? '0.0.0.0' : '127.0.0.1';
   await new Promise<void>((resolve) => {
     const server = http.createServer(expressApp);
+    server.on('connection', (socket) => {
+      activeSockets.add(socket);
+      socket.on('close', () => {
+        activeSockets.delete(socket);
+      });
+    });
     server.on('error', (err: NodeJS.ErrnoException) => {
       hostRunning = false;
       hostError =
@@ -115,7 +165,7 @@ async function startEmbeddedServer(port: number): Promise<void> {
           : err.message;
       resolve();
     });
-    server.listen(port, '0.0.0.0', () => {
+    server.listen(port, bindHost, () => {
       httpServer = server;
       hostRunning = true;
       hostError = undefined;
@@ -166,6 +216,7 @@ function registerIpcHandlers(): void {
     port: activePort,
     localUrl: `http://127.0.0.1:${activePort}`,
     lanUrls: getLanUrls(activePort),
+    lanAccessEnabled,
     dataDir,
     error: hostError,
   }));
@@ -180,6 +231,26 @@ function registerIpcHandlers(): void {
       port: activePort,
       localUrl: `http://127.0.0.1:${activePort}`,
       lanUrls: getLanUrls(activePort),
+      lanAccessEnabled,
+      dataDir,
+      error: hostError,
+    };
+  });
+
+  ipcMain.handle('host:setLanAccess', async (_event, enabled: boolean) => {
+    if (dbCtx) {
+      setLanAccessEnabledInDb(dbCtx, Boolean(enabled));
+    }
+    if (!enabled) {
+      destroyNonLoopbackSockets();
+    }
+    await startEmbeddedServer(activePort, Boolean(enabled));
+    return {
+      running: hostRunning,
+      port: activePort,
+      localUrl: `http://127.0.0.1:${activePort}`,
+      lanUrls: getLanUrls(activePort),
+      lanAccessEnabled,
       dataDir,
       error: hostError,
     };

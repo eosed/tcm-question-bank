@@ -218,6 +218,11 @@ export function TeacherQuestionsPage({ majors, refreshTick }: TeacherQuestionsPa
                       {DIFFICULTY_LABELS[q.difficulty]}
                     </span>
                     <span className="text-[#6e6e73]">{chapterPath}</span>
+                    {q.sourceNote && (
+                      <span className="px-2 py-0.5 rounded-md bg-black/[0.05] text-[#424245]">
+                        出处：{q.sourceNote}
+                      </span>
+                    )}
                     {q.isLocked && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/5 text-[#6e6e73]">
                         <Lock className="w-3 h-3" /> 已入卷锁定

@@ -15,7 +15,7 @@ export const DEFAULT_UPDATER_CONFIG: UpdaterConfig = {
   autoCheckOnStartup: true,
 };
 
-export type PlatformTarget = 'win-installer' | 'win-portable' | 'mac-arm64' | 'mac-x64';
+export type PlatformTarget = 'win-installer' | 'win-portable' | 'mac-arm64' | 'mac-x64-unsupported';
 
 export function detectPlatformTarget(
   platform: NodeJS.Platform = process.platform,
@@ -23,7 +23,7 @@ export function detectPlatformTarget(
   isPortable: boolean = Boolean(process.env.PORTABLE_EXECUTABLE_DIR)
 ): PlatformTarget {
   if (platform === 'darwin') {
-    return arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
+    return arch === 'arm64' ? 'mac-arm64' : 'mac-x64-unsupported';
   }
   return isPortable ? 'win-portable' : 'win-installer';
 }
@@ -93,21 +93,16 @@ export function pickPlatformAsset(
     return exes.find((a) => /便携|portable/i.test(a.name)) ?? exes[0] ?? null;
   }
 
+  if (target === 'mac-x64-unsupported') {
+    return null;
+  }
+
   const macPkgs = assets.filter(
     (a) => lower(a.name).endsWith('.zip') || lower(a.name).endsWith('.dmg')
   );
-  if (target === 'mac-arm64') {
-    return (
-      macPkgs.find((a) => /苹果|m系列|arm64|apple/i.test(a.name)) ??
-      macPkgs.find((a) => /mac|darwin/i.test(a.name)) ??
-      macPkgs[0] ??
-      null
-    );
-  }
   return (
-    macPkgs.find((a) => /intel|x64|amd64/i.test(a.name)) ??
-    macPkgs.find((a) => /mac|darwin/i.test(a.name)) ??
-    macPkgs[0] ??
+    macPkgs.find((a) => /苹果|m系列|arm64|apple/i.test(a.name)) ??
+    macPkgs.find((a) => /mac|darwin/i.test(a.name) && !/intel|x64/i.test(a.name)) ??
     null
   );
 }
@@ -164,7 +159,8 @@ export function parseCustomManifest(
     throw new Error('自定义更新清单 JSON 缺少有效的 version 字段');
   }
 
-  const rawDl = data.downloads?.[target] ?? data.downloadUrl ?? '';
+  const rawDl =
+    target === 'mac-x64-unsupported' ? '' : (data.downloads?.[target] ?? data.downloadUrl ?? '');
   let resolvedUrl = '';
   let assetName = '';
   if (rawDl) {
@@ -232,6 +228,23 @@ export async function checkForUpdates(
   target: PlatformTarget = detectPlatformTarget()
 ): Promise<UpdateCheckResult> {
   const cur = normalizeVersion(currentVersion);
+
+  if (target === 'mac-x64-unsupported') {
+    return {
+      checkedAt: new Date().toISOString(),
+      source: config.source,
+      currentVersion: cur,
+      latestVersion: cur,
+      hasUpdate: false,
+      releaseName: '',
+      releaseNotes: '',
+      publishedAt: '',
+      releasePageUrl: '',
+      downloadUrl: '',
+      assetName: '',
+      error: '自 v1.3.0 起已停止兼容 Intel 芯片 Mac，仅支持 Apple 芯片（M 系列）Mac 与 Windows；Intel Mac 教师可直接使用浏览器访问局域网地址。',
+    };
+  }
 
   if (config.source === 'custom') {
     const manifestUrl = config.customManifestUrl.trim();

@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import type { AppDatabaseContext } from '../db/database.js';
 import { getTeacherAllowedChapterIds } from '../auth/middleware.js';
 import { getMajorsWithChaptersForUser } from './chapterService.js';
+import { computeStemSimilarity, normalizeStemForCompare } from './questionService.js';
 import { saveImageAsset } from '../routes/assetRoutes.js';
 import type {
   ChoiceOptions,
@@ -153,6 +154,7 @@ export async function generateImportTemplateBuffer(
     { header: '选项D', key: 'optD', width: 20 },
     { header: '参考答案', key: 'answer', width: 34 },
     { header: '解析（选填）', key: 'analysis', width: 28 },
+    { header: '来源备注（教材页码，选填）', key: 'sourceNote', width: 24 },
   ];
 
   const headerRow = sheet.getRow(1);
@@ -181,6 +183,7 @@ export async function generateImportTemplateBuffer(
       optD: '土木工程结构设计',
       answer: 'A',
       analysis: '选择题需填齐选项 A~D，参考答案填单个大写字母 A/B/C/D。',
+      sourceNote: '教材第 12 页',
     },
     {
       chapter: sampleChapter,
@@ -193,6 +196,7 @@ export async function generateImportTemplateBuffer(
       optD: '',
       answer: '可消除不同生理与检验指标量纲差异，使各特征处于同一数量级，提升模型收敛速度与稳定性。',
       analysis: '支持在题干与答案中直接书写 LaTeX 公式（行内用 $...$，独立公式用 $$...$$）。',
+      sourceNote: '教材第 45 页',
     },
     {
       chapter: sampleChapter,
@@ -205,6 +209,7 @@ export async function generateImportTemplateBuffer(
       optD: '',
       answer: '1. 医案文本采集与脱敏；2. 术语规范化映射；3. 关联规则或聚类建模；4. 临床专家复核验证。',
       analysis: '实践题与问答题均无需填写选项 A~D。',
+      sourceNote: '教材第 88 页案例',
     },
   ];
 
@@ -326,11 +331,6 @@ function extToMime(ext: string): string | null {
 
 const MAX_EXCEL_ROWS = 2000;
 
-function normalizeStemKey(majorId: number, type: QuestionType, stem: string): string {
-  const cleanStem = stem.replace(/\s+/g, ' ').trim().toLowerCase();
-  return `${majorId}::${type}::${cleanStem}`;
-}
-
 export async function parseAndImportExcel(
   ctx: AppDatabaseContext,
   user: UserDTO,
@@ -363,6 +363,15 @@ export async function parseAndImportExcel(
     else if (label === '选项D' || label === 'D') colIndex.optD = colNum;
     else if (label === '参考答案' || label === '答案') colIndex.answer = colNum;
     else if (label === '解析' || label === '题目解析') colIndex.analysis = colNum;
+    else if (
+      label === '来源备注' ||
+      label === '教材页码' ||
+      label === '页码' ||
+      label === '出处' ||
+      label === '备注'
+    ) {
+      colIndex.sourceNote = colNum;
+    }
   });
 
   const idx = {
@@ -376,6 +385,7 @@ export async function parseAndImportExcel(
     optD: colIndex.optD ?? 8,
     answer: colIndex.answer ?? 9,
     analysis: colIndex.analysis ?? 10,
+    sourceNote: colIndex.sourceNote ?? 11,
   };
 
   interface EmbeddedImg {
@@ -471,14 +481,18 @@ export async function parseAndImportExcel(
   const parsedRows: ExcelPreviewRow[] = [];
   const rowImagesRef = new Map<number, EmbeddedImg[]>();
 
-  const existingDbStems = new Set<string>();
+  const existingByMajor = new Map<number, string[]>();
   const existingQRows = ctx.db
-    .prepare('SELECT major_id, type, stem FROM questions WHERE is_deleted = 0')
-    .all() as Array<{ major_id: number; type: QuestionType; stem: string }>;
+    .prepare('SELECT major_id, stem FROM questions WHERE is_deleted = 0')
+    .all() as Array<{ major_id: number; stem: string }>;
   for (const eq of existingQRows) {
-    existingDbStems.add(normalizeStemKey(eq.major_id, eq.type, eq.stem));
+    const norm = normalizeStemForCompare(eq.stem);
+    if (!norm) continue;
+    const list = existingByMajor.get(eq.major_id) ?? [];
+    list.push(norm);
+    existingByMajor.set(eq.major_id, list);
   }
-  const seenInSheet = new Set<string>();
+  const seenInSheetByMajor = new Map<number, Array<{ rowNumber: number; norm: string }>>();
 
   let processedNonEmpty = 0;
 
@@ -496,6 +510,7 @@ export async function parseAndImportExcel(
     const optD = cellToString(row.getCell(idx.optD).value);
     const answerRaw = cellToString(row.getCell(idx.answer).value);
     const analysisRaw = cellToString(row.getCell(idx.analysis).value);
+    const sourceNoteRaw = cellToString(row.getCell(idx.sourceNote).value).slice(0, 200);
 
     if (
       !chapterRaw &&
@@ -507,7 +522,8 @@ export async function parseAndImportExcel(
       !optC &&
       !optD &&
       !answerRaw &&
-      !analysisRaw
+      !analysisRaw &&
+      !sourceNoteRaw
     ) {
       return;
     }
@@ -563,15 +579,40 @@ export async function parseAndImportExcel(
 
     let isDuplicate = false;
     if (errors.length === 0 && chRes.entry && parsedType && stemRaw) {
-      const key = normalizeStemKey(chRes.entry.majorId, parsedType, stemRaw);
-      if (existingDbStems.has(key)) {
+      const normStem = normalizeStemForCompare(stemRaw);
+      const dbPool = existingByMajor.get(chRes.entry.majorId) ?? [];
+      let bestDbSim = 0;
+      for (const existingNorm of dbPool) {
+        const sim = computeStemSimilarity(normStem, existingNorm);
+        if (sim > bestDbSim) bestDbSim = sim;
+        if (bestDbSim >= 0.999) break;
+      }
+
+      if (bestDbSim >= 0.999) {
         isDuplicate = true;
-        warnings.push('题库中已存在相同题干（疑似重复上传）');
-      } else if (seenInSheet.has(key)) {
+        warnings.push('题库中已存在相同题干（重复度 100%）');
+      } else if (normStem.length >= 6 && bestDbSim >= 0.8) {
         isDuplicate = true;
-        warnings.push('当前 Excel 表格中存在重复题干');
+        warnings.push(`题库中已存在高度相似题目（相似度 ${Math.round(bestDbSim * 100)}%）`);
       } else {
-        seenInSheet.add(key);
+        const sheetPool = seenInSheetByMajor.get(chRes.entry.majorId) ?? [];
+        let matchedSheetRow: { rowNumber: number; sim: number } | null = null;
+        for (const item of sheetPool) {
+          const sim = computeStemSimilarity(normStem, item.norm);
+          if (sim >= 0.999 || (normStem.length >= 6 && item.norm.length >= 6 && sim >= 0.85)) {
+            matchedSheetRow = { rowNumber: item.rowNumber, sim };
+            break;
+          }
+        }
+        if (matchedSheetRow) {
+          isDuplicate = true;
+          warnings.push(
+            `与当前表格第 ${matchedSheetRow.rowNumber} 行题干重复/高度相似（${Math.round(matchedSheetRow.sim * 100)}%）`
+          );
+        } else if (normStem) {
+          sheetPool.push({ rowNumber, norm: normStem });
+          seenInSheetByMajor.set(chRes.entry.majorId, sheetPool);
+        }
       }
     }
 
@@ -587,6 +628,7 @@ export async function parseAndImportExcel(
       options,
       answer: cleanAnswer,
       analysis: analysisRaw,
+      sourceNote: sourceNoteRaw,
       valid: errors.length === 0,
       isDuplicate,
       warnings,
@@ -604,8 +646,8 @@ export async function parseAndImportExcel(
   if (mode === 'commit' && rowsToInsert.length > 0 && (skipInvalid || invalidRows.length === 0)) {
     const now = new Date().toISOString();
     const insertStmt = ctx.db.prepare(
-      `INSERT INTO questions (major_id, chapter_id, type, difficulty, stem, options_json, answer, analysis, created_by, is_deleted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      `INSERT INTO questions (major_id, chapter_id, type, difficulty, stem, options_json, answer, analysis, source_note, created_by, is_deleted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     );
 
     ctx.db.exec('BEGIN');
@@ -634,6 +676,7 @@ export async function parseAndImportExcel(
           r.options ? JSON.stringify(r.options) : null,
           finalAnswer,
           r.analysis,
+          r.sourceNote,
           user.id,
           now,
           now
