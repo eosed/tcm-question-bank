@@ -109,8 +109,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          VER="${TAG#v}"
+          mkdir -p upload-assets
+          for f in dist-release/*.exe; do cp "$f" "upload-assets/tcm-question-bank-win-portable-${VER}.exe"; done
+          for f in dist-release/*.zip; do cp "$f" "upload-assets/tcm-question-bank-mac-arm64-portable-${VER}.zip"; done
+          for f in dist-release/*.docx; do cp "$f" "upload-assets/user-guide-${VER}.docx"; done
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-release/* --repo "${{ github.repository }}" --clobber
+            gh release upload "$TAG" upload-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" dist-release/* --repo "${{ github.repository }}" --title "$TAG 版本" --generate-notes
+            gh release create "$TAG" upload-assets/* --repo "${{ github.repository }}" --title "$TAG 版本" --generate-notes
           fi
