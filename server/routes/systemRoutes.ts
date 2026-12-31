@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { z } from 'zod';
 import type { AppDatabaseContext } from '../db/database.js';
@@ -13,12 +14,123 @@ const settingsSchema = z.object({
 });
 
 const VIRTUAL_IFACE_RE =
-  /vethernet|vmware|virtualbox|vbox|docker|wsl|hyper-v|loopback|zerotier|tailscale|clash|mihomo|tun|tap|utun|bridge|awdl|llw/i;
+  /vethernet|wsl|hyper-v|default switch|vmware|vmnet|virtualbox|vbox|parallels|vnic|qemu|virbr|virtual|docker|podman|orbstack|colima|lima|utm|\bbr-[a-z0-9]+\b|\bveth|\bcni\d*|flannel|kube|loopback|km-test|npcap|zerotier|tailscale|headscale|hamachi|radmin|softether|tinc|nebula|clash|mihomo|flclash|verge|sing-?box|v2ray|nekobox|nekoray|shadowsocks|shadowrocket|surge|outline|proton|mullvad|astrill|expressvpn|wintun|tap-windows|wireguard|\bwg\d*\b|openvpn|nordlynx|anyconnect|sangfor|easyconnect|ruijie|hillstone|fortinet|globalprotect|sslvpn|l2tp|pptp|ikev2|ipsec|proxifier|leigod|accelerator|\btun\d*\b|\btap\d*\b|\butun\d*\b|\bfeth\d*\b|\bvmenet\d*\b|\bgif\d*\b|\bstf\d*\b|\bppp\d*\b|\bvpn\b|wi-?fi direct|bridge|awdl|llw|anpi|teredo|isatap|bluetooth|虚拟|环回|隧道|蓝牙|加速器|代理/i;
+
+const VIRTUAL_MAC_PREFIXES = [
+  '00:15:5d',
+  '00:05:69',
+  '00:0c:29',
+  '00:1c:14',
+  '00:50:56',
+  '08:00:27',
+  '0a:00:27',
+  '00:1c:42',
+  '52:54:00',
+  '02:42:',
+  '00:ff:',
+  '00:03:ff',
+  '00:16:3e',
+];
+
+const MAC_VIRTUAL_PORT_RE = /bluetooth|bridge|vpn|virtual|tunnel|firewire/i;
+
+let cachedPhysicalNics: Set<string> | null = null;
+let lastPhysicalRefreshAt = 0;
+let refreshInFlight = false;
+const PHYSICAL_CACHE_TTL_MS = 30_000;
+
+export function parseMacHardwarePorts(output: string): Set<string> {
+  const result = new Set<string>();
+  let currentPort = '';
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith('Hardware Port:')) {
+      currentPort = line.slice('Hardware Port:'.length).trim();
+    } else if (line.startsWith('Device:')) {
+      const dev = line.slice('Device:'.length).trim();
+      if (dev && currentPort && !MAC_VIRTUAL_PORT_RE.test(currentPort)) {
+        result.add(dev.toLowerCase());
+      }
+      currentPort = '';
+    }
+  }
+  return result;
+}
+
+export function refreshPhysicalNicCache(): void {
+  if (refreshInFlight) return;
+  if (process.platform === 'win32') {
+    refreshInFlight = true;
+    const cmd =
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and -not $_.Virtual } | ForEach-Object { $_.Name }";
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', cmd],
+      { encoding: 'utf8', timeout: 6000, windowsHide: true },
+      (err, stdout) => {
+        refreshInFlight = false;
+        lastPhysicalRefreshAt = Date.now();
+        if (!err && stdout) {
+          const names = stdout
+            .split(/\r?\n/)
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
+          if (names.length > 0) {
+            cachedPhysicalNics = new Set(names);
+          }
+        }
+      }
+    );
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    refreshInFlight = true;
+    execFile(
+      'networksetup',
+      ['-listallhardwareports'],
+      { encoding: 'utf8', timeout: 3000 },
+      (err, stdout) => {
+        refreshInFlight = false;
+        lastPhysicalRefreshAt = Date.now();
+        if (!err && stdout) {
+          const ports = parseMacHardwarePorts(stdout);
+          if (ports.size > 0) {
+            cachedPhysicalNics = ports;
+          }
+        }
+      }
+    );
+  }
+}
+
+export function isVirtualNetworkInterface(
+  ifaceName: string,
+  address: string,
+  mac?: string
+): boolean {
+  if (
+    address.startsWith('169.254.') ||
+    address.startsWith('198.18.') ||
+    address.startsWith('198.19.')
+  ) {
+    return true;
+  }
+  if (VIRTUAL_IFACE_RE.test(ifaceName)) {
+    return true;
+  }
+  if (mac) {
+    const normMac = mac.trim().toLowerCase().replace(/-/g, ':');
+    if (normMac === '00:00:00:00:00:00') return true;
+    if (VIRTUAL_MAC_PREFIXES.some((prefix) => normMac.startsWith(prefix))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function scoreLanInterface(ifaceName: string, address: string): number {
-  if (address.startsWith('169.254.')) return -100;
   let score = 0;
-  if (VIRTUAL_IFACE_RE.test(ifaceName)) score -= 50;
   if (/wi-?fi|wlan|ethernet|以太网|en0|en1/i.test(ifaceName)) score += 20;
   if (address.startsWith('192.168.')) score += 30;
   else if (address.startsWith('10.')) score += 20;
@@ -26,26 +138,63 @@ function scoreLanInterface(ifaceName: string, address: string): number {
   return score;
 }
 
-export function getLanUrls(port: number): string[] {
-  const candidates: Array<{ url: string; score: number }> = [];
-  const interfaces = os.networkInterfaces();
+export interface NetworkEntryLike {
+  family: string | number;
+  internal: boolean;
+  address: string;
+  mac?: string;
+}
+
+export function extractLanUrls(
+  interfaces: Record<string, NetworkEntryLike[] | undefined>,
+  port: number,
+  physicalNicAllowlist?: Set<string> | null
+): string[] {
+  const candidates: Array<{ ifaceName: string; url: string; score: number }> = [];
   for (const [ifaceName, entries] of Object.entries(interfaces)) {
     if (!entries) continue;
     for (const info of entries) {
-      if (info.family === 'IPv4' && !info.internal && !info.address.startsWith('169.254.')) {
-        candidates.push({
-          url: `http://${info.address}:${port}`,
-          score: scoreLanInterface(ifaceName, info.address),
-        });
-      }
+      const isIPv4 = info.family === 'IPv4' || info.family === 4;
+      if (!isIPv4 || info.internal) continue;
+      if (isVirtualNetworkInterface(ifaceName, info.address, info.mac)) continue;
+      candidates.push({
+        ifaceName,
+        url: `http://${info.address}:${port}`,
+        score: scoreLanInterface(ifaceName, info.address),
+      });
     }
   }
-  candidates.sort((a, b) => b.score - a.score);
-  const urls = Array.from(new Set(candidates.map((c) => c.url)));
+
+  let filtered = candidates;
+  if (physicalNicAllowlist && physicalNicAllowlist.size > 0) {
+    const hardwareOnly = candidates.filter((c) =>
+      physicalNicAllowlist.has(c.ifaceName.trim().toLowerCase())
+    );
+    if (hardwareOnly.length > 0) {
+      filtered = hardwareOnly;
+    }
+  }
+
+  filtered.sort((a, b) => b.score - a.score);
+  const urls = Array.from(new Set(filtered.map((c) => c.url)));
   if (urls.length === 0) {
     urls.push(`http://127.0.0.1:${port}`);
   }
   return urls;
+}
+
+export function getLanUrls(port: number): string[] {
+  if (
+    process.env.NODE_ENV !== 'test' &&
+    Date.now() - lastPhysicalRefreshAt > PHYSICAL_CACHE_TTL_MS
+  ) {
+    refreshPhysicalNicCache();
+  }
+  return extractLanUrls(
+    os.networkInterfaces() as Record<string, NetworkEntryLike[] | undefined>,
+    port,
+    cachedPhysicalNics
+  );
 }
 
 export function getAppSettings(ctx: AppDatabaseContext): AppSettingsDTO {
@@ -91,7 +240,7 @@ export function createSystemRoutes(
       lanUrls: getLanUrls(port),
       port,
       institutionName: settings.institutionName,
-      version: '1.3.0',
+      version: '1.3.1',
       lanAccessEnabled: getLanAccessEnabled(ctx),
     };
     res.json(info);

@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 ELECTRON_VERSION = "36.9.5"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 APP_NAME = "学院题库与组卷系统"
 BUNDLE_ID = "cn.tcm.intelligentmedicine.questionbank"
 

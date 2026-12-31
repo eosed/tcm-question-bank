@@ -7,6 +7,7 @@ import request from 'supertest';
 import ExcelJS from 'exceljs';
 import { initDatabase } from '../server/db/database.js';
 import { createApp } from '../server/app.js';
+import { extractLanUrls, parseMacHardwarePorts } from '../server/routes/systemRoutes.js';
 
 describe('v1.3.0 features: sourceNote, teacher kick & LAN close, and upload duplicate detection', () => {
   const cleanups: Array<() => void> = [];
@@ -356,5 +357,50 @@ describe('v1.3.0 features: sourceNote, teacher kick & LAN close, and upload dupl
     expect(preview.body.duplicateCount).toBe(1);
     expect(preview.body.rows[0].isDuplicate).toBe(true);
     expect(preview.body.rows[0].warnings[0]).toContain('高度相似');
+  });
+
+  it('strictly filters out virtual network adapters across any Windows/macOS machine via OS hardware allowlist + heuristic rules', () => {
+    const urls = extractLanUrls(
+      {
+        '以太网': [{ family: 'IPv4', internal: false, address: '10.213.125.68', mac: 'c8:7f:54:57:13:2d' }],
+        WLAN: [{ family: 'IPv4', internal: false, address: '192.168.0.109', mac: '68:8f:c9:3d:79:52' }],
+        'vEthernet (WSL (Hyper-V firewall))': [
+          { family: 'IPv4', internal: false, address: '172.19.0.1', mac: '00:15:5d:10:0f:61' },
+        ],
+        'VMware Network Adapter VMnet8': [
+          { family: 'IPv4', internal: false, address: '192.168.137.1', mac: '00:50:56:c0:00:08' },
+        ],
+        'VirtualBox Host-Only Network': [
+          { family: 'IPv4', internal: false, address: '192.168.56.1', mac: '0a:00:27:00:00:01' },
+        ],
+        Meta: [{ family: 'IPv4', internal: false, address: '198.18.0.1', mac: '00:00:00:00:00:00' }],
+        utun4: [{ family: 'IPv4', internal: false, address: '100.64.1.2', mac: '00:00:00:00:00:00' }],
+        docker0: [{ family: 'IPv4', internal: false, address: '172.17.0.1', mac: '02:42:ac:11:00:01' }],
+        '本地连接 2': [{ family: 'IPv4', internal: false, address: '172.28.0.1', mac: 'aa:bb:cc:dd:ee:01' }],
+      },
+      18080,
+      new Set(['wlan', '以太网'])
+    );
+
+    expect(urls).toEqual(['http://192.168.0.109:18080', 'http://10.213.125.68:18080']);
+
+    const macPorts = parseMacHardwarePorts(`
+Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: a4:83:e7:11:22:33
+
+Hardware Port: USB 10/100/1000 LAN
+Device: en5
+Ethernet Address: 00:e0:4c:68:01:02
+
+Hardware Port: Thunderbolt Bridge
+Device: bridge0
+Ethernet Address: 82:11:22:33:44:55
+
+Hardware Port: Bluetooth PAN
+Device: en6
+Ethernet Address: a4:83:e7:aa:bb:cc
+`);
+    expect(Array.from(macPorts).sort()).toEqual(['en0', 'en5']);
   });
 });

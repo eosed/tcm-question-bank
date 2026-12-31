@@ -11,6 +11,7 @@ import {
   getAppSettings,
   getLanAccessEnabled,
   getLanUrls,
+  refreshPhysicalNicCache,
   setLanAccessEnabledInDb,
 } from '../server/routes/systemRoutes.js';
 import {
@@ -527,6 +528,7 @@ async function createMainWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  refreshPhysicalNicCache();
   dataDir = process.env.QB_DATA_DIR || path.join(app.getPath('userData'), 'data');
   dbCtx = initDatabase(dataDir);
   const settings = getAppSettings(dbCtx);

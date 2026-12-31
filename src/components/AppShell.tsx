@@ -238,7 +238,7 @@ export function AppShell({
               <RefreshCw className="w-3.5 h-3.5" />
               {hasUpdate && latestVersion
                 ? `发现新版本 v${latestVersion}`
-                : `检查更新 (v${systemInfo?.version ?? '1.3.0'})`}
+                : `检查更新 (v${systemInfo?.version ?? '1.3.1'})`}
             </button>
           )}
 

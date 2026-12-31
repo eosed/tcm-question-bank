@@ -61,7 +61,7 @@ const doc = new Document({
           spacing: { after: 160 },
           children: [
             new TextRun({
-              text: '版本：v1.3.0　｜　适用系统：Windows 10/11、macOS（仅 Apple M 系列芯片，不再兼容 Intel Mac）',
+              text: '版本：v1.3.1　｜　适用系统：Windows 10/11、macOS（仅 Apple M 系列芯片，不再兼容 Intel Mac）',
               font: '微软雅黑',
               size: 18,
               color: '6E6E73',
